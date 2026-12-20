@@ -945,6 +945,49 @@ router.get('/:id/status', auth, async (req, res) => {
   res.json({ success: true, ...rows[0] });
 });
 
+// Farmer fulfillment updates and participant-only chronological shipment history.
+router.post('/:id/fulfillment-events', auth, async (req, res) => {
+  if (req.user.role !== 'farmer') return err(res, 403, 'Farmers only', 'forbidden');
+  const { type, carrier_reference, note } = req.body || {};
+  const allowedTypes = ['preparing', 'dispatched', 'handed_off'];
+  if (!allowedTypes.includes(type)) return err(res, 400, 'Invalid fulfillment event type', 'validation_error');
+  if (carrier_reference != null && (typeof carrier_reference !== 'string' || carrier_reference.length > 160)) {
+    return err(res, 400, 'Carrier reference is too long', 'validation_error');
+  }
+  if (note != null && (typeof note !== 'string' || note.length > 1000)) {
+    return err(res, 400, 'Event note is too long', 'validation_error');
+  }
+  const { rows } = await db.query(
+    `SELECT o.id, o.status FROM orders o JOIN products p ON p.id = o.product_id
+     WHERE o.id = $1 AND p.farmer_id = $2`, [req.params.id, req.user.id]
+  );
+  const order = rows[0];
+  if (!order) return err(res, 404, 'Order not found or not yours', 'not_found');
+  const allowed = { paid: ['preparing'], processing: ['preparing', 'dispatched'], shipped: ['dispatched', 'handed_off'] };
+  if (!allowed[order.status]?.includes(type)) return err(res, 409, 'Event is not valid for the current order status', 'invalid_order_state');
+  const { rows: inserted } = await db.query(
+    `INSERT INTO fulfillment_events (order_id, actor_id, event_type, carrier_reference, note)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id, event_type, carrier_reference, note, created_at`,
+    [order.id, req.user.id, type, carrier_reference || null, note || null]
+  );
+  res.status(201).json({ success: true, data: inserted[0] });
+});
+
+router.get('/:id/fulfillment-events', auth, async (req, res) => {
+  const { rows: orders } = await db.query(
+    `SELECT o.id FROM orders o JOIN products p ON p.id = o.product_id
+     WHERE o.id = $1 AND (o.buyer_id = $2 OR p.farmer_id = $2)`,
+    [req.params.id, req.user.id]
+  );
+  if (!orders[0]) return err(res, 404, 'Order not found', 'not_found');
+  const { rows } = await db.query(
+    `SELECT e.id, e.event_type, e.carrier_reference, e.note, e.created_at, u.name AS actor_name
+     FROM fulfillment_events e JOIN users u ON u.id = e.actor_id
+     WHERE e.order_id = $1 ORDER BY e.created_at ASC, e.id ASC`, [req.params.id]
+  );
+  res.json({ success: true, data: rows });
+});
+
 router.patch('/:id/status', auth, validate.updateOrderStatus, async (req, res) => {
   if (req.user.role !== 'farmer') return err(res, 403, 'Farmers only', 'forbidden');
   const { status } = req.body;

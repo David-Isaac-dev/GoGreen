@@ -9,6 +9,25 @@ import { ALL_STATUSES, STATUS_ICON, STATUS_STYLE, getTimeline } from '../utils/o
 
 const FILTER_TABS = ['all', ...ALL_STATUSES];
 
+function FulfillmentTimeline({ orderId }) {
+  const [events, setEvents] = useState([]);
+  useEffect(() => {
+    let active = true;
+    api.get(`/orders/${orderId}/fulfillment-events`)
+      .then((result) => { if (active) setEvents(result?.data || []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [orderId]);
+  if (!events.length) return null;
+  return <ol aria-label="Shipment timeline" style={{ margin: '10px 0 0', paddingLeft: 20, color: '#555', fontSize: 12 }}>
+    {events.map((event) => <li key={event.id} style={{ marginBottom: 5 }}>
+      <strong>{event.event_type.replace('_', ' ')}</strong> · {new Date(event.created_at).toLocaleString()}
+      {event.carrier_reference ? ` · ${event.carrier_reference}` : ''}
+      {event.note ? ` — ${event.note}` : ''}
+    </li>)}
+  </ol>;
+}
+
 const s = {
   page: { maxWidth: 900, margin: '0 auto', padding: 24 },
   title: { fontSize: 24, fontWeight: 700, color: '#2d6a4f', marginBottom: 4 },
@@ -592,6 +611,7 @@ export default function Orders() {
                       <div style={s.meta}>
                         {o.quantity} {o.unit} &nbsp;·&nbsp; from {o.farmer_name}
                       </div>
+                      <FulfillmentTimeline orderId={o.id} />
                       {o.address_label && (
                         <div style={s.address}>
                           📍 {o.address_label}: {o.address_street}, {o.address_city},{' '}
