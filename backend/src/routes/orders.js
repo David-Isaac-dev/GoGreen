@@ -978,7 +978,7 @@ router.patch('/:id/fulfillment', auth, async (req, res) => {
   const quantity = Number(req.body?.fulfilled_quantity);
   if (!Number.isInteger(quantity) || quantity < 0) return err(res, 400, 'fulfilled_quantity must be a non-negative integer', 'validation_error');
   const { rows } = await db.query(
-    `UPDATE orders o SET fulfilled_quantity = $1
+    `UPDATE orders AS o SET fulfilled_quantity = $1
      WHERE o.id = $2 AND o.status IN ('paid','processing','shipped','delivered')
        AND EXISTS (SELECT 1 FROM products p WHERE p.id = o.product_id AND p.farmer_id = $3)
        AND $1 <= o.quantity RETURNING o.id, o.quantity, o.fulfilled_quantity`,
