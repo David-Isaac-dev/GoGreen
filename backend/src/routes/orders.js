@@ -945,6 +945,34 @@ router.get('/:id/status', auth, async (req, res) => {
   res.json({ success: true, ...rows[0] });
 });
 
+router.post('/:id/cancel', auth, async (req, res) => {
+  if (req.user.role !== 'buyer') return err(res, 403, 'Buyers only', 'forbidden');
+  const result = await db.withTransaction(async (tx) => {
+    const { rows } = await tx.query(
+      `UPDATE orders SET buyer_cancelled = 1
+       WHERE id = $1 AND buyer_id = $2 AND status = 'pending' AND buyer_cancelled = 0
+       RETURNING id, product_id, quantity`, [req.params.id, req.user.id]
+    );
+    if (!rows[0]) {
+      const { rows: existing } = await tx.query('SELECT status FROM orders WHERE id = $1 AND buyer_id = $2', [req.params.id, req.user.id]);
+      if (!existing[0]) return { kind: 'missing' };
+      if (['paid', 'processing', 'shipped', 'delivered'].includes(existing[0].status)) return { kind: 'paid' };
+      return { kind: 'conflict' };
+    }
+    const cancelled = rows[0];
+    const { rows: stock } = await tx.query(
+      'UPDATE products SET quantity = quantity + $1 WHERE id = $2 RETURNING quantity',
+      [cancelled.quantity, cancelled.product_id]
+    );
+    return { kind: 'cancelled', orderId: cancelled.id, productId: cancelled.product_id, quantity: stock[0]?.quantity };
+  });
+  if (result.kind === 'missing') return err(res, 404, 'Order not found', 'not_found');
+  if (result.kind === 'paid') return err(res, 409, 'Paid orders must use the return or refund flow', 'use_return_flow');
+  if (result.kind !== 'cancelled') return err(res, 409, 'Order cannot be cancelled', 'invalid_order_state');
+  if (result.quantity != null) broadcastStockUpdate(result.productId, result.quantity);
+  res.json({ success: true, orderId: result.orderId, cancelled: true });
+});
+
 router.patch('/:id/fulfillment', auth, async (req, res) => {
   if (req.user.role !== 'farmer') return err(res, 403, 'Farmers only', 'forbidden');
   const quantity = Number(req.body?.fulfilled_quantity);
